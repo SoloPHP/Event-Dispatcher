@@ -70,12 +70,14 @@ final class EventDispatcherTest extends TestCase
             $argument->name = 'updated';
             $argument = new TestEvent('replacement');
         });
-        $provider->addListener(TestEvent::class, static function (TestEvent $received) use ($event): void {
-            self::assertSame($event, $received);
-            self::assertSame('updated', $received->name);
+        $received = [];
+        $provider->addListener(TestEvent::class, static function (TestEvent $argument) use (&$received): void {
+            $received[] = $argument;
         });
 
         self::assertSame($event, (new EventDispatcher($provider))->dispatch($event));
+        self::assertSame([$event], $received);
+        self::assertSame('updated', $event->name);
     }
 
     public function testReassigningTheArgumentCannotMaskTheListenerFailure(): void
