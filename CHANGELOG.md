@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A listener that reassigns its argument by reference can no longer replace the event or mask its own exception.
+- Dispatch stops if the provider stops the event while preparing a listener.
+- Failure records for static methods of anonymous classes omit PHP's internal source location and NUL byte.
+
+### Changed
+
+- The first lookup for an event class reads registrations for that class, its parents and its interfaces. Equal priorities still follow registration order across all types.
+
 ## 2.0.0 — 2026-11-01
 
 Strict PSR-14: a listener failure stops the dispatch and reaches the caller, whether or not a logger is configured. Registration checks event types and subscriptions when they are added, and the array-configuration factory is gone. See the [upgrade guide](UPGRADE.md).

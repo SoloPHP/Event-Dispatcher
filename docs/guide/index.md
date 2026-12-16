@@ -136,7 +136,7 @@ $listeners->addSubscriber(new OrderSubscriber($mailer));
 ```
 
 Each event maps to a method name, a `['method', priority]` pair or a list of
-pairs. The methods must be public. A subscriber with an invalid entry throws
+pairs. Use public methods for the handlers. A subscriber with an invalid entry throws
 `InvalidConfigurationException` and registers none of its methods.
 
 ## Stop propagation

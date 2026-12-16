@@ -28,16 +28,18 @@ composer check
 ```text
 src/
 ├── EventDispatcher.php              Dispatch loop, stop checks and the failure record
-├── ListenerProvider.php             Registrations, type matching, order, cache and subscriber parsing
+├── ListenerProvider.php             Listener index, matching, order and cache
 ├── EventSubscriberInterface.php     Declaration of a subscriber's methods
 ├── AbstractStoppableEvent.php       Stop flag for events
+├── Internal/
+│   └── ListenerConfiguration.php    Event type validation and subscriber parsing
 └── Exception/
     └── InvalidConfigurationException.php
 ```
 
 ## Order
 
-The provider keeps one list of registrations in the order they were made, each with its event type, listener and priority. For an event class, it takes the registrations whose type the class belongs to and sorts them by descending priority. PHP's sort is stable, so equal priorities keep their registration order, whatever type they were registered for:
+The provider groups registrations by event type and assigns each one a sequence number. It sorts matching listeners by descending priority, then by ascending sequence number. This keeps equal priorities in registration order even across different types.
 
 ```php
 $listeners->addListener(OrderEvent::class, $audit);            // 1st, priority 0
@@ -51,14 +53,15 @@ Every `int` is a valid priority, `PHP_INT_MIN` and `PHP_INT_MAX` included.
 
 ## Type matching
 
-A registration for type `T` matches an event whose class is `T` or a subtype of `T`: a subclass, an implementation, or an implementation of an interface that extends `T`. Matching uses `is_a()`, so:
+A registration for type `T` matches an event of type `T` or any subtype. On the first lookup, the provider reads registrations for the event's class, its parents and its interfaces. PHP lists each inherited interface once. Registrations for unrelated types take no part in the lookup.
 
-- a registration matches at most once per event, even when the class reaches an interface through its parent and through another interface;
-- class aliases, names in another letter case and a leading backslash match the class they name;
-- an anonymous class matches through its parent class and its interfaces;
-- a trait is not a type and is rejected at registration.
+- A registration matches at most once per event, even when the class reaches an interface through its parent and through another interface.
+- Registering the same callable twice still produces two calls.
+- Class aliases, names in another letter case and a leading backslash match the class they name.
+- An anonymous class matches through its parent class and its interfaces.
+- A trait is rejected at registration.
 
-Event types are checked with `class_exists()` and `interface_exists()` when they are registered, which autoloads them: registering listeners loads the event classes.
+Registration autoloads the event type. The provider uses its declared name as the index key, so every spelling of the type shares the same list.
 
 ## Cache and registration during a dispatch
 
@@ -68,7 +71,7 @@ The listeners of an event class are computed on its first dispatch and kept unti
 
 ## Stopping
 
-The dispatcher checks a stoppable event before it asks the provider for listeners, and after each listener. An event stopped before the dispatch reaches no listener and does not query the provider. After a listener stops the event, the dispatcher returns without advancing the provider's iterator, so a lazy provider never builds a listener that will not run.
+The dispatcher checks a stoppable event before asking the provider for listeners, then before and after each call. If the provider stops the event while preparing a listener, that listener is skipped. If a listener stops the event, the dispatcher returns without advancing the provider's iterator.
 
 ## Failures and logging
 
@@ -78,7 +81,7 @@ When the application's error handler logs uncaught exceptions too, a failure is 
 
 ## Subscribers
 
-`getSubscribedEvents()` is static: the declaration describes the class, and `addSubscriber()` binds it to one instance. The provider checks each method with `is_callable()` from its own scope, so private and protected methods are rejected, and a subscriber with `__call()` accepts any name. Subscriber listeners are `[$subscriber, 'method']` arrays, which keep the class and the method visible in a debugger and in the failure record.
+`getSubscribedEvents()` is static. The declaration describes the class, and `addSubscriber()` binds it to one instance. The internal configuration parser checks every handler with `is_callable()` before the provider registers any of them. This rejects inaccessible methods unless the subscriber handles them through `__call()`. Subscriber listeners are `[$subscriber, 'method']` arrays, which keep the class and the method visible in a debugger and in the failure record.
 
 ## Testing
 

@@ -7,6 +7,7 @@ namespace Solo\EventDispatcher\Tests;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Solo\EventDispatcher\EventDispatcher;
+use Solo\EventDispatcher\EventSubscriberInterface;
 use Solo\EventDispatcher\Exception\InvalidConfigurationException;
 use Solo\EventDispatcher\ListenerProvider;
 use Solo\EventDispatcher\Tests\Fixtures\ChildEvent;
@@ -85,6 +86,22 @@ final class ListenerProviderTest extends TestCase
         self::assertSame([$parent, $child], $provider->getListenersForEvent(new ChildEvent()));
     }
 
+    public function testInterleavesRegistrationsAcrossTypesWithoutDeduplicatingCallables(): void
+    {
+        $provider = new ListenerProvider();
+        [$first, $second, $third, $last] = self::listeners(4);
+        $provider->addListener(MarkerInterface::class, $first);
+        $provider->addListener(ChildEvent::class, $second);
+        $provider->addListener(ParentEvent::class, $third);
+        $provider->addListener(MarkerInterface::class, $last);
+        $provider->addListener(ChildEvent::class, $second);
+
+        self::assertSame(
+            [$first, $second, $third, $last, $second],
+            $provider->getListenersForEvent(new ChildEvent()),
+        );
+    }
+
     public function testMatchesAnAnonymousEventClassByItsInterfaces(): void
     {
         $provider = new ListenerProvider();
@@ -132,6 +149,22 @@ final class ListenerProviderTest extends TestCase
 
         self::assertSame([$byAlias, $byLowercaseName], $provider->getListenersForEvent(new TestEvent()));
         self::assertTrue($provider->hasListenersFor($alias)); // @phpstan-ignore argument.type
+    }
+
+    public function testSubscriberAndListenerShareTheSameInterfaceRegardlessOfSpelling(): void
+    {
+        $provider = new ListenerProvider();
+        $subscriber = new RecordingSubscriber();
+        RecordingSubscriber::$subscriptions = ['\\' . strtolower(MarkerInterface::class) => 'first'];
+        $provider->addSubscriber($subscriber);
+
+        self::assertTrue($provider->hasListenersFor(MarkerInterface::class));
+        self::assertTrue($provider->hasListenersFor('\\' . strtolower(ExtendedMarkerInterface::class)));
+        self::assertSame([[$subscriber, 'first']], $provider->getListenersForEvent(new ChildEvent()));
+
+        [$listener] = self::listeners(1);
+        $provider->addListener(MarkerInterface::class, $listener, 1);
+        self::assertSame([$listener, [$subscriber, 'first']], $provider->getListenersForEvent(new ChildEvent()));
     }
 
     /** @return iterable<string, array{string}> */
@@ -202,6 +235,25 @@ final class ListenerProviderTest extends TestCase
         $dispatcher->dispatch(new ChildEvent());
 
         self::assertSame(['closure', 'first', 'second'], $subscriber->calls);
+    }
+
+    public function testMagicSubscriberMethodsRemainCallable(): void
+    {
+        $subscriber = new class implements EventSubscriberInterface {
+            public static function getSubscribedEvents(): array
+            {
+                return [TestEvent::class => 'onEvent'];
+            }
+
+            /** @param array<mixed> $arguments */
+            public function __call(string $method, array $arguments): void
+            {
+            }
+        };
+        $provider = new ListenerProvider();
+        $provider->addSubscriber($subscriber);
+
+        self::assertSame([[$subscriber, 'onEvent']], $provider->getListenersForEvent(new TestEvent()));
     }
 
     /** @return iterable<string, array{mixed}> */

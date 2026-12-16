@@ -29,32 +29,34 @@ final readonly class EventDispatcher implements EventDispatcherInterface
     #[\Override]
     public function dispatch(object $event): object
     {
-        if (self::isStopped($event)) {
+        $stoppable = $event instanceof StoppableEventInterface ? $event : null;
+        if ($stoppable?->isPropagationStopped()) {
             return $event;
         }
 
         /** @var callable $listener PSR-14 promises callables in a docblock form that tools cannot read */
         foreach ($this->listenerProvider->getListenersForEvent($event) as $listener) {
+            // A provider can stop the event while resolving or yielding a listener.
+            if ($stoppable?->isPropagationStopped()) {
+                break;
+            }
+
             try {
-                $listener($event);
+                // A by-reference parameter may be reassigned. Keep the original event for the next listener.
+                $argument = $event;
+                $listener($argument);
             } catch (\Throwable $failure) {
                 $this->logFailure($failure, $event, $listener);
                 throw $failure;
             }
 
             // Checked after each call, so a lazy provider is never asked for a listener that will not run.
-            if (self::isStopped($event)) {
+            if ($stoppable?->isPropagationStopped()) {
                 break;
             }
         }
 
         return $event;
-    }
-
-    /** @phpstan-impure a listener may stop the event between two calls */
-    private static function isStopped(object $event): bool
-    {
-        return $event instanceof StoppableEventInterface && $event->isPropagationStopped();
     }
 
     /** @param mixed $listener a provider may yield something that is not callable at all */
@@ -87,6 +89,7 @@ final readonly class EventDispatcher implements EventDispatcherInterface
         $object = $function->getClosureThis();
         $class = $object === null ? $function->getClosureCalledClass()?->getName() : get_debug_type($object);
 
-        return ($class === null ? '' : $class . '::') . $function->getName();
+        // Static methods of anonymous classes include a NUL followed by the source location.
+        return $class === null ? $function->getName() : explode("\0", $class, 2)[0] . '::' . $function->getName();
     }
 }

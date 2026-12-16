@@ -62,6 +62,36 @@ final class EventDispatcherTest extends TestCase
         self::assertSame(['stopping'], $calls);
     }
 
+    public function testAListenerCanMutateButCannotReplaceTheEventByReference(): void
+    {
+        $event = new TestEvent();
+        $provider = new ListenerProvider();
+        $provider->addListener(TestEvent::class, static function (TestEvent &$argument): void {
+            $argument->name = 'updated';
+            $argument = new TestEvent('replacement');
+        });
+        $provider->addListener(TestEvent::class, static function (TestEvent $received) use ($event): void {
+            self::assertSame($event, $received);
+            self::assertSame('updated', $received->name);
+        });
+
+        self::assertSame($event, (new EventDispatcher($provider))->dispatch($event));
+    }
+
+    public function testReassigningTheArgumentCannotMaskTheListenerFailure(): void
+    {
+        $failure = new \RuntimeException('Listener failed.');
+        $logger = new SpyLogger();
+        $provider = new ListenerProvider();
+        $provider->addListener(TestEvent::class, static function (?TestEvent &$event) use ($failure): void {
+            $event = null;
+            throw $failure;
+        });
+
+        self::assertSame($failure, self::dispatchFailure(new EventDispatcher($provider, $logger)));
+        self::assertSame(TestEvent::class, $logger->records[0]['context']['event'] ?? null);
+    }
+
     public function testSkipsTheProviderForAnAlreadyStoppedEvent(): void
     {
         $provider = $this->createMock(ListenerProviderInterface::class);
@@ -80,6 +110,25 @@ final class EventDispatcherTest extends TestCase
             {
                 yield static fn (StoppableEvent $event) => $event->stopPropagation();
                 throw new \LogicException('The provider must not be asked for a listener that will not run.');
+            }
+        };
+        $event = new StoppableEvent();
+
+        self::assertSame($event, (new EventDispatcher($provider))->dispatch($event));
+        self::assertTrue($event->isPropagationStopped());
+    }
+
+    public function testSkipsAListenerWhenTheProviderStopsTheEventBeforeYieldingIt(): void
+    {
+        $provider = new class implements ListenerProviderInterface {
+            /** @return iterable<callable> */
+            public function getListenersForEvent(object $event): iterable
+            {
+                yield static fn (StoppableEvent $event) => null;
+                if ($event instanceof StoppableEvent) {
+                    $event->stopPropagation();
+                }
+                yield static fn () => throw new \LogicException('The event has already stopped.');
             }
         };
         $event = new StoppableEvent();
@@ -166,7 +215,14 @@ final class EventDispatcherTest extends TestCase
     public static function describedListeners(): iterable
     {
         $listener = new FailingListener();
+        $anonymous = new class {
+            public static function handle(TestEvent $event): never
+            {
+                throw new \RuntimeException('Listener failed.');
+            }
+        };
 
+        yield 'anonymous static method' => [$anonymous::handle(...), get_debug_type($anonymous) . '::handle'];
         yield 'method' => [[$listener, 'handle'], FailingListener::class . '::handle'];
         yield 'invokable object' => [$listener, FailingListener::class . '::__invoke'];
         yield 'static method' => [

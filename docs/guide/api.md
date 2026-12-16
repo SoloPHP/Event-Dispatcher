@@ -31,7 +31,7 @@ public function dispatch(object $event): object
 `dispatch()` accepts any object and returns that same object:
 
 1. If the event implements `StoppableEventInterface` and is already stopped, it is returned at once, without asking the provider for listeners.
-2. Otherwise the provider's listeners are called one by one, in the order the provider gives them, each with the event as its only argument. Return values are ignored.
+2. The dispatcher checks for a stop before each call, including when the provider yields a listener. Each listener receives the original event as its only argument, in provider order. Return values are ignored.
 3. After each call, a stoppable event is checked again. Once it is stopped, the dispatcher returns without asking the provider for another listener.
 4. If a listener throws, no further listener runs, and the exception reaches the caller unchanged: the same object, with the same `getPrevious()` chain. A logger, when given, records the failure first: see [Failure log record](#failure-log-record).
 
@@ -60,7 +60,7 @@ The provider does not inspect the listener's parameters. A listener that cannot 
 public function addSubscriber(EventSubscriberInterface $subscriber): void
 ```
 
-Registers one listener, `[$subscriber, 'method']`, for each method that `$subscriber::getSubscribedEvents()` names. The whole declaration is checked first: if an event type is unknown, an entry is malformed or a method is not public, `InvalidConfigurationException` is thrown and nothing is registered. Subscriber listeners are ordered together with all others, by priority, then registration.
+Registers one listener, `[$subscriber, 'method']`, for each method that `$subscriber::getSubscribedEvents()` names. If an event type is unknown, an entry is malformed or a handler cannot be called, `InvalidConfigurationException` is thrown and nothing is registered. Subscriber listeners are ordered together with all others, by priority, then registration.
 
 ### hasListenersFor()
 
@@ -99,7 +99,7 @@ Keys are event classes or interfaces. Each value takes one of these forms:
 | `[['first', 10], ['second']]` | `first` with priority 10, then `second` with priority 0 |
 | `[]` | Nothing |
 
-A priority is an `int`: `null`, strings and floats are rejected. A pair has one or two elements and no string keys, and a list holds pairs only. Each method must exist on the subscriber and be public.
+A priority must be an `int`. The provider rejects `null`, strings and floats. A pair has one or two elements and no string keys, and a list holds pairs only. Each handler must be callable on the subscriber. A public method works directly. When a subscriber implements `__call()`, PHP also accepts names handled by that method.
 
 ## AbstractStoppableEvent
 
@@ -121,7 +121,7 @@ abstract class AbstractStoppableEvent implements StoppableEventInterface
 | Method | Cause |
 |---|---|
 | `addListener()`, `hasListenersFor()` | The event type is not an existing class or interface |
-| `addSubscriber()` | An event type is unknown, an entry has none of the forms above, or a method does not exist or is not public |
+| `addSubscriber()` | An event type is unknown, an entry has none of the forms above, or a handler cannot be called |
 
 It is never thrown during a dispatch.
 
@@ -151,4 +151,4 @@ An anonymous class appears under the name `get_debug_type()` gives it, such as `
 - Dispatch is synchronous and in-process. Queues, retries and asynchronous delivery belong to the application.
 - Events are matched by type alone: there are no event names, no wildcards and no listener removal.
 - The dispatcher never swallows or wraps a listener's exception.
-- Listeners may change a mutable event; the dispatcher neither copies nor freezes it.
+- Listeners may change a mutable event. Reassigning a by-reference parameter leaves the original object in place for later listeners and for the caller.
