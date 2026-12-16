@@ -22,7 +22,7 @@ export default defineConfig({
       { text: 'Guide', link: '/guide/' },
       { text: 'API', link: '/guide/api' },
       { text: 'Details', link: '/guide/details' },
-      { text: 'v2.0.0', link: 'https://github.com/SoloPHP/Event-Dispatcher/releases' },
+      { text: 'v2.0.1', link: 'https://github.com/SoloPHP/Event-Dispatcher/releases' },
     ],
 
     sidebar: [
